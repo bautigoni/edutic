@@ -1,203 +1,136 @@
-import { useMemo, useState } from "react";
-import { TopBar } from "./components/TopBar";
-import {
-  activities as seedActivities,
-  attempts as seedAttempts,
-  rewards as seedRewards,
-  students as seedStudents,
-  templates as seedTemplates,
-} from "./data/mockData";
-import { useLocalStorage } from "./hooks/useLocalStorage";
-import { ActivityScreen } from "./screens/ActivityScreen";
-import { HomeScreen } from "./screens/HomeScreen";
-import { ProgressRoute } from "./screens/ProgressRoute";
-import { ResultScreen } from "./screens/ResultScreen";
-import { RewardsScreen } from "./screens/RewardsScreen";
-import { StudentDashboard } from "./screens/StudentDashboard";
-import { TeacherDashboard } from "./screens/TeacherDashboard";
-import { TeacherStudentDetail } from "./screens/TeacherStudentDetail";
-import { TemplateEditor } from "./screens/TemplateEditor";
-import type { ActivityResult, Attempt, Reward, Student } from "./types";
-import { bestAttempt, calculateProgress, getRewardUnlock, improvementLabel } from "./utils/progress";
+import { useEffect } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { StoreContext } from "./context/StoreContext";
+import { useEduTicStore } from "./hooks/useEduTicStore";
+import { LoginScreen } from "./screens/LoginScreen";
+import { MissionsScreen } from "./screens/student/MissionsScreen";
+import { WorldScreen } from "./screens/student/WorldScreen";
+import { ActivityScreen } from "./screens/student/ActivityScreen";
+import { ResultScreen } from "./screens/student/ResultScreen";
+import { RewardsScreen } from "./screens/student/RewardsScreen";
+import { ProfileScreen } from "./screens/student/ProfileScreen";
+import { HomeWorldsPage } from "./screens/student/HomeWorldsPage";
+import { WorldIslandPage } from "./screens/student/WorldIslandPage";
+import { TeacherDashboard } from "./screens/teacher/TeacherDashboard";
+import { TeacherStudentDetail } from "./screens/teacher/TeacherStudentDetail";
+import { TeacherAssign } from "./screens/teacher/TeacherAssign";
+import { TeacherTemplates } from "./screens/teacher/TeacherTemplates";
+import { TeacherReports } from "./screens/teacher/TeacherReports";
+import { TeacherSettings } from "./screens/teacher/TeacherSettings";
+import { GeneralAdminDashboard } from "./screens/admin/GeneralAdminDashboard";
+import { GeneralAdminCodes } from "./screens/admin/GeneralAdminCodes";
+import { SiteAdminDashboard } from "./screens/admin/SiteAdminDashboard";
+import { SiteAdminStudents } from "./screens/admin/SiteAdminStudents";
+import { SiteAdminTeachers } from "./screens/admin/SiteAdminTeachers";
+import { SiteAdminClasses } from "./screens/admin/SiteAdminClasses";
+import { SiteAdminLoginConfig } from "./screens/admin/SiteAdminLoginConfig";
+import { StudentShell } from "./shells/StudentShell";
+import { TeacherShell } from "./shells/TeacherShell";
+import { AdminShell } from "./shells/AdminShell";
+import type { Role } from "./types";
+import { ROLE_HOME } from "./utils/auth";
 
-type Screen =
-  | "home"
-  | "student"
-  | "route"
-  | "activity"
-  | "result"
-  | "rewards"
-  | "teacher"
-  | "teacher-student"
-  | "templates";
+function RequireRole({
+  roles,
+  authRole,
+  children,
+}: {
+  roles: Role[];
+  authRole: Role | null | undefined;
+  children: React.ReactNode;
+}) {
+  if (!authRole) return <Navigate to="/login" replace />;
+  if (!roles.includes(authRole)) {
+    return <Navigate to={ROLE_HOME[authRole]} replace />;
+  }
+  return <>{children}</>;
+}
 
-function mergeRewardIntoStudent(student: Student, reward?: Reward): Student {
-  if (!reward) return student;
-  if (reward.type === "badge") {
-    return {
-      ...student,
-      unlockedBadges: Array.from(new Set([...student.unlockedBadges, reward.id])),
-    };
-  }
-  if (reward.type === "tool") {
-    return {
-      ...student,
-      unlockedTools: Array.from(new Set([...student.unlockedTools, reward.id])),
-    };
-  }
-  return student;
+function ScrollTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [pathname]);
+  return null;
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>("home");
-  const [students, setStudents] = useLocalStorage("edutic-students", seedStudents);
-  const [attempts, setAttempts] = useLocalStorage("edutic-attempts", seedAttempts);
-  const [rewards, setRewards] = useLocalStorage("edutic-rewards", seedRewards);
-  const [templates, setTemplates] = useLocalStorage("edutic-templates", seedTemplates);
-  const [activeActivityId, setActiveActivityId] = useState(seedActivities[0].id);
-  const [selectedStudentId, setSelectedStudentId] = useState(seedStudents[0].id);
-  const [latestResult, setLatestResult] = useState<ActivityResult>();
-  const [muted, setMuted] = useState(false);
+  const store = useEduTicStore();
+  const authRole = (store.auth?.role ?? null) as Role | null;
 
-  const activeStudent = students.find((student) => student.id === seedStudents[0].id) ?? students[0];
-  const activeActivity = seedActivities.find((activity) => activity.id === activeActivityId) ?? seedActivities[0];
-  const selectedStudent = students.find((student) => student.id === selectedStudentId) ?? activeStudent;
-
-  const lastReward = useMemo(() => {
-    const ids = [...activeStudent.unlockedBadges, ...activeStudent.unlockedTools];
-    return rewards.find((reward) => ids.includes(reward.id));
-  }, [activeStudent, rewards]);
-
-  function openActivity(activityId: string) {
-    setActiveActivityId(activityId);
-    setScreen("activity");
-  }
-
-  function handleActivityComplete(attempt: Attempt) {
-    const previous = bestAttempt(attempts, attempt.activityId, attempt.studentId);
-    const unlockedReward = getRewardUnlock(activeStudent, attempt, rewards);
-    const nextAttempts = [attempt, ...attempts];
-    const completedActivities = Array.from(new Set([...activeStudent.completedActivities, attempt.activityId]));
-    const nextLevel = Math.min(6, Math.max(activeStudent.currentLevel, activeActivity.level + 1));
-    const withPoints: Student = {
-      ...activeStudent,
-      points: activeStudent.points + attempt.pointsEarned,
-      currentLevel: nextLevel,
-      completedActivities,
-      lastLogin: new Date().toISOString().slice(0, 10),
-    };
-    const withReward = mergeRewardIntoStudent(withPoints, unlockedReward);
-    const withProgress = {
-      ...withReward,
-      progress: calculateProgress(withReward, nextAttempts),
-    };
-
-    setAttempts(nextAttempts);
-    setStudents((current) => current.map((student) => (student.id === activeStudent.id ? withProgress : student)));
-    if (unlockedReward) {
-      setRewards((current) =>
-        current.map((reward) => (reward.id === unlockedReward.id ? { ...reward, unlocked: true } : reward)),
-      );
-    }
-    setLatestResult({
-      activity: activeActivity,
-      attempt,
-      improvementLabel: improvementLabel(previous, attempt),
-      unlockedReward,
-    });
-    setScreen("result");
-  }
-
-  function renderScreen() {
-    switch (screen) {
-      case "home":
-        return <HomeScreen onStudent={() => setScreen("student")} onTeacher={() => setScreen("teacher")} />;
-      case "student":
-        return (
-          <StudentDashboard
-            student={activeStudent}
-            lastReward={lastReward}
-            onContinue={() => setScreen("route")}
-            onFreePractice={() => openActivity(seedActivities[0].id)}
-            onRewards={() => setScreen("rewards")}
-          />
-        );
-      case "route":
-        return (
-          <ProgressRoute
-            student={activeStudent}
-            attempts={attempts}
-            activities={seedActivities}
-            onStart={openActivity}
-            onBack={() => setScreen("student")}
-          />
-        );
-      case "activity":
-        return (
-          <ActivityScreen
-            activity={activeActivity}
-            studentId={activeStudent.id}
-            muted={muted}
-            onComplete={handleActivityComplete}
-            onExit={() => setScreen("route")}
-          />
-        );
-      case "result":
-        return latestResult ? (
-          <ResultScreen
-            result={latestResult}
-            onRetry={() => openActivity(latestResult.activity.id)}
-            onContinue={() => setScreen("route")}
-            onRewards={() => setScreen("rewards")}
-          />
-        ) : (
-          <StudentDashboard
-            student={activeStudent}
-            lastReward={lastReward}
-            onContinue={() => setScreen("route")}
-            onFreePractice={() => openActivity(seedActivities[0].id)}
-            onRewards={() => setScreen("rewards")}
-          />
-        );
-      case "rewards":
-        return <RewardsScreen student={activeStudent} rewards={rewards} onBack={() => setScreen("student")} />;
-      case "teacher":
-        return (
-          <TeacherDashboard
-            students={students}
-            attempts={attempts}
-            onStudent={(studentId) => {
-              setSelectedStudentId(studentId);
-              setScreen("teacher-student");
-            }}
-            onTemplates={() => setScreen("templates")}
-          />
-        );
-      case "teacher-student":
-        return <TeacherStudentDetail student={selectedStudent} attempts={attempts} onBack={() => setScreen("teacher")} />;
-      case "templates":
-        return (
-          <TemplateEditor
-            templates={templates}
-            onSave={setTemplates}
-            onBack={() => setScreen("teacher")}
-          />
-        );
-      default:
-        return null;
-    }
-  }
+  useEffect(() => {
+    document.documentElement.classList.toggle("large-text", store.settings.largeText);
+    document.documentElement.classList.toggle("high-contrast", store.settings.highContrast);
+  }, [store.settings.largeText, store.settings.highContrast]);
 
   return (
-    <div className="app">
-      {screen !== "home" && (
-        <TopBar
-          muted={muted}
-          onToggleMuted={() => setMuted((value) => !value)}
-          onHome={() => setScreen("home")}
-        />
-      )}
-      {renderScreen()}
-    </div>
+    <StoreContext.Provider value={store}>
+      <div className="app">
+        <ScrollTop />
+        <Routes>
+          <Route path="/" element={<Navigate to={authRole ? ROLE_HOME[authRole] : "/login"} replace />} />
+          <Route path="/login" element={<LoginScreen />} />
+
+          <Route
+            element={
+              <RequireRole roles={["student"]} authRole={authRole}>
+                <StudentShell />
+              </RequireRole>
+            }
+          >
+            <Route path="/student/missions" element={<MissionsScreen />} />
+            <Route path="/worlds" element={<HomeWorldsPage />} />
+            <Route path="/worlds/:islandSlug" element={<WorldIslandPage />} />
+            <Route path="/student/worlds/:worldId" element={<WorldScreen />} />
+            <Route path="/student/activity/:activityId" element={<ActivityScreen />} />
+            <Route path="/student/result/:attemptId" element={<ResultScreen />} />
+            <Route path="/student/rewards" element={<RewardsScreen />} />
+            <Route path="/student/profile" element={<ProfileScreen />} />
+          </Route>
+
+          <Route
+            element={
+              <RequireRole roles={["teacher"]} authRole={authRole}>
+                <TeacherShell />
+              </RequireRole>
+            }
+          >
+            <Route path="/teacher/dashboard" element={<TeacherDashboard />} />
+            <Route path="/teacher/students/:studentId" element={<TeacherStudentDetail />} />
+            <Route path="/teacher/assign" element={<TeacherAssign />} />
+            <Route path="/teacher/templates" element={<TeacherTemplates />} />
+            <Route path="/teacher/reports" element={<TeacherReports />} />
+            <Route path="/teacher/settings" element={<TeacherSettings />} />
+          </Route>
+
+          <Route
+            element={
+              <RequireRole roles={["general-admin"]} authRole={authRole}>
+                <AdminShell variant="general" />
+              </RequireRole>
+            }
+          >
+            <Route path="/admin-general" element={<GeneralAdminDashboard />} />
+            <Route path="/admin-general/codes" element={<GeneralAdminCodes />} />
+          </Route>
+
+          <Route
+            element={
+              <RequireRole roles={["site-admin"]} authRole={authRole}>
+                <AdminShell variant="site" />
+              </RequireRole>
+            }
+          >
+            <Route path="/admin-sede" element={<SiteAdminDashboard />} />
+            <Route path="/admin-sede/alumnos" element={<SiteAdminStudents />} />
+            <Route path="/admin-sede/docentes" element={<SiteAdminTeachers />} />
+            <Route path="/admin-sede/clases" element={<SiteAdminClasses />} />
+            <Route path="/admin-sede/login-config" element={<SiteAdminLoginConfig />} />
+          </Route>
+
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      </div>
+    </StoreContext.Provider>
   );
 }
